@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>P2P Обмен файлами WebTorrent</title>
+    <script src="https://cdn.jsdelivr.net/npm/webtorrent@latest/webtorrent.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 2px dashed #ddd;
+            border-radius: 8px;
+        }
+        .sender-section {
+            border-color: #4CAF50;
+        }
+        .receiver-section {
+            border-color: #2196F3;
+        }
+        h1, h2 {
+            color: #333;
+        }
+        input[type="file"], input[type="text"], button {
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            display: none;
+        }
+        .status.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+            display: block;
+        }
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+            display: block;
+        }
+        .status.info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+            display: block;
+        }
+        .progress {
+            width: 100%;
+            height: 20px;
+            background-color: #f0f0f0;
+            border-radius: 10px;
+            margin: 10px 0;
+            display: none;
+        }
+        .progress-bar {
+            height: 100%;
+            background-color: #4CAF50;
+            border-radius: 10px;
+            width: 0%;
+            transition: width 0.3s;
+        }
+        .magnet-link {
+            word-break: break-all;
+            background-color: #f8f9fa;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+            border: 1px solid #e9ecef;
+        }
+        .copy-btn {
+            width: auto;
+            padding: 5px 10px;
+            font-size: 12px;
+            margin-left: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🌐 P2P Обмен файлами через WebTorrent</h1>
+        <p>Файлы передаются напрямую между устройствами без хранения на сервере</p>
+
+        <!-- Секция отправителя -->
+        <div class="section sender-section">
+            <h2>📤 Отправить файл</h2>
+            <input type="file" id="fileInput">
+            <button onclick="startSeeding()" id="seedBtn" disabled>Начать раздачу</button>
+            
+            <div id="senderStatus" class="status"></div>
+            <div id="senderProgress" class="progress" style="display: none;">
+                <div class="progress-bar" id="senderProgressBar"></div>
+            </div>
+            
+            <div id="magnetContainer" style="display: none;">
+                <h3>Магнет-ссылка для получателя:</h3>
+                <div class="magnet-link" id="magnetLink"></div>
+                <button onclick="copyMagnetLink()" class="copy-btn">Копировать ссылку</button>
+                <button onclick="shareViaQR()" class="copy-btn">Показать QR-код</button>
+            </div>
+        </div>
+
+        <!-- Секция получателя -->
+        <div class="section receiver-section">
+            <h2>📥 Получить файл</h2>
+            <input type="text" id="magnetInput" placeholder="Вставьте магнет-ссылку сюда">
+            <button onclick="startDownload()" id="downloadBtn">Начать скачивание</button>
+            
+            <div id="receiverStatus" class="status"></div>
+            <div id="receiverProgress" class="progress" style="display: none;">
+                <div class="progress-bar" id="receiverProgressBar"></div>
+            </div>
+            
+            <div id="downloadInfo" style="display: none;">
+                <h3>Информация о файле:</h3>
+                <div id="fileInfo"></div>
+            </div>
+        </div>
+
+        <!-- QR-код модальное окно -->
+        <div id="qrModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center;">
+            <div style="background: white; padding: 20px; border-radius: 10px; text-align: center;">
+                <h3>QR-код для передачи ссылки</h3>
+                <canvas id="qrCanvas"></canvas>
+                <br>
+                <button onclick="closeQRModal()">Закрыть</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Инициализация WebTorrent клиентов
+        const sender = new WebTorrent();
+        const receiver = new WebTorrent();
+        
+        let currentTorrent = null;
+
+        // Активация кнопки при выборе файла
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            document.getElementById('seedBtn').disabled = !e.target.files.length;
+        });
+
+        // Функция для начала раздачи файла
+        function startSeeding() {
+            const fileInput = document.getElementById('fileInput');
+            if (!fileInput.files.length) {
+                showStatus('senderStatus', 'Пожалуйста, выберите файл', 'error');
+                return;
+            }
+
+            const file = fileInput.files[0];
+            showStatus('senderStatus', 'Начинаем раздачу файла...', 'info');
+            document.getElementById('senderProgress').style.display = 'block';
+
+            // Начинаем раздачу файла
+            currentTorrent = sender.seed(file, function(torrent) {
+                // Обновляем прогресс раздачи
+                torrent.on('download', function(bytes) {
+                    updateProgress('senderProgressBar', torrent.progress * 100);
+                });
+
+                torrent.on('done', function() {
+                    showStatus('senderStatus', 'Файл готов к передаче!', 'success');
+                });
+
+                // Показываем магнет-ссылку
+                const magnetLink = torrent.magnetURI;
+                document.getElementById('magnetLink').textContent = magnetLink;
+                document.getElementById('magnetContainer').style.display = 'block';
+                showStatus('senderStatus', 'Магнет-ссылка создана! Скопируйте и отправьте получателю.', 'success');
+                
+                // Автоматически заполняем поле получателя для тестирования
+                document.getElementById('magnetInput').value = magnetLink;
+            });
+
+            // Обработка ошибок
+            currentTorrent.on('error', function(err) {
+                showStatus('senderStatus', 'Ошибка: ' + err.message, 'error');
+            });
+        }
+
+        // Функция для начала скачивания
+        function startDownload() {
+            const magnetLink = document.getElementById('magnetInput').value.trim();
+            if (!magnetLink) {
+                showStatus('receiverStatus', 'Введите магнет-ссылку', 'error');
+                return;
+            }
+
+            showStatus('receiverStatus', 'Начинаем скачивание...', 'info');
+            document.getElementById('receiverProgress').style.display = 'block';
+            document.getElementById('downloadInfo').style.display = 'block';
+
+            // Добавляем торрент для скачивания
+            receiver.add(magnetLink, function(torrent) {
+                // Показываем информацию о файле
+                const fileInfo = torrent.files[0];
+                document.getElementById('fileInfo').innerHTML = `
+                    <strong>Имя файла:</strong> ${fileInfo.name}<br>
+                    <strong>Размер:</strong> ${formatBytes(fileInfo.length)}<br>
+                    <strong>Прогресс:</strong> <span id="progressText">0%</span>
+                `;
+
+                // Обновляем прогресс скачивания
+                torrent.on('download', function(bytes) {
+                    const progress = torrent.progress * 100;
+                    updateProgress('receiverProgressBar', progress);
+                    document.getElementById('progressText').textContent = progress.toFixed(1) + '%';
+                });
+
+                // Когда скачивание завершено
+                torrent.on('done', function() {
+                    showStatus('receiverStatus', 'Файл успешно скачан!', 'success');
+                    
+                    // Автоматически скачиваем файл
+                    fileInfo.getBlob(function(err, blob) {
+                        if (err) {
+                            showStatus('receiverStatus', 'Ошибка при создании файла: ' + err.message, 'error');
+                            return;
+                        }
+                        
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = fileInfo.name;
+                        a.style.display = 'none';
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                        
+                        showStatus('receiverStatus', 'Файл "' + fileInfo.name + '" сохранен!', 'success');
+                    });
+                });
+
+                // Поиск пиров
+                torrent.on('wire', function(wire) {
+                    showStatus('receiverStatus', 'Найдено соединение с отправителем!', 'success');
+                });
+            });
+
+            // Обработка ошибок получателя
+            receiver.on('error', function(err) {
+                showStatus('receiverStatus', 'Ошибка скачивания: ' + err.message, 'error');
+            });
+        }
+
+        // Вспомогательные функции
+        function showStatus(elementId, message, type) {
+            const element = document.getElementById(elementId);
+            element.textContent = message;
+            element.className = 'status ' + type;
+        }
+
+        function updateProgress(barId, percent) {
+            const bar = document.getElementById(barId);
+            bar.style.width = percent + '%';
+        }
+
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        function copyMagnetLink() {
+            const magnetLink = document.getElementById('magnetLink').textContent;
+            navigator.clipboard.writeText(magnetLink).then(function() {
+                alert('Ссылка скопирована в буфер обмена!');
+            });
+        }
+
+        function shareViaQR() {
+            const magnetLink = document.getElementById('magnetLink').textContent;
+            const canvas = document.getElementById('qrCanvas');
+            const modal = document.getElementById('qrModal');
+            
+            // Простая реализация QR-кода (в реальном проекте используйте библиотеку)
+            canvas.width = 200;
+            canvas.height = 200;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, 200, 200);
+            ctx.fillStyle = 'black';
+            ctx.font = '10px Arial';
+            ctx.fillText('QR-код для:', 10, 20);
+            ctx.fillText(magnetLink.substring(0, 30), 10, 40);
+            ctx.fillText(magnetLink.substring(30, 60), 10, 60);
+            ctx.fillText('Используйте камеру', 10, 180);
+            
+            modal.style.display = 'flex';
+        }
+
+        function closeQRModal() {
+            document.getElementById('qrModal').style.display = 'none';
+        }
+
+        // Автоматическая очистка при перезагрузке страницы
+        window.addEventListener('beforeunload', function() {
+            sender.destroy();
+            receiver.destroy();
+        });
+    </script>
+</body>
+</html>
